@@ -4,19 +4,19 @@
 
 **[下载最新版](https://github.com/xxhhlk/wx-underline-switch/releases/latest)** · `WxUnderlineSwitch.exe`
 
-> **v1.2.0 是版本锁定的离线组合版。** 同时处理划线开关、组件校验初始化和主程序的一处摘要比较，并同步已识别的解压副本。无需常驻内存注入。只支持下列文件基线，不支持的文件会拒绝写入；不再对任意版本只改划线开关。
+> **v1.3.0 是面向微信 4.2.1.57 / RadiumWMPF 26540 的版本锁定离线组合版。** 同时处理划线开关、组件校验初始化和主程序的一处摘要比较，并同步已识别的解压副本。无需常驻内存注入。只支持下列文件基线，不支持的文件会拒绝写入；不再对任意版本只改划线开关。
 
 ## 支持范围
 
-本机验证环境：**Windows / Sandboxie，微信 4.1.15.56，RadiumWMPF 25799**。主程序基线已有其他本机修改，因此相同版本号的官方 DLL 也可能不在白名单内。工具严格检查整个文件 SHA1，不按版本号或几个指令字节放行，不提供强制跳过校验选项。
+本机基线：**Windows / Sandboxie，微信 4.2.1.57，RadiumWMPF 26540**。主程序基线带有本机原有修改（与同目录 `Weixin.dll.bak` 有差异），因此相同版本号的官方 DLL 也可能不在白名单内。工具严格检查整个文件 SHA1，不按版本号或几个指令字节放行，不提供强制跳过校验选项。旧版 4.1.15.56 / 25799 请使用 v1.2.0。
 
 | 文件 | 支持的输入 SHA1 |
 |---|---|
-| 原始组件包 | `df6e79f846c818ea5c625da09e434fef5f0dead6` |
-| v1.0.x 基础去划线组件包 | `fa514c5befc8c8fa9cb7f088ecfb5fe9a72e38d0` |
-| 完整组合组件包 | `c769afeec1325cf0fc497d1e0d6892c8f023f1b7` |
-| 主程序本机基线 | `2f43ada7d9119288c29ac0f262a034addc5ea520` |
-| 主程序完整组合 | `22b3c7e74fa99203885af5eec2a51980b8917a15` |
+| 原始组件包 | `c427c4cb35dd152970b6e17419a4f8c3d2f6c043` |
+| 基础去划线组件包（仅字面量） | `f26434f99731c8c1e0ed85a68e7ce2d35ab917f0` |
+| 完整组合组件包 | `060d5c2818d18e8c917708646f08bc3aed1340f2` |
+| 主程序本机基线 | `867fad75a458d749f34d83b2feba3f0a71ef37ce` |
+| 主程序完整组合 | `b91c1613282d21bb24e48af2031dc35be0b000be` |
 
 组件包和 `Weixin.dll` 必须在同一目录。目标、runtime、备份目录及其父目录不支持符号链接或重解析点（含目录 junction），多硬链接目标也会被拒绝。工具只分发补丁逻辑，**不分发腾讯 DLL 或组件包**。普通安装可定位当前 Windows 用户的缓存；Sandboxie 使用所选组件包对应沙盒的 `user/current` 缓存，不会退回宿主缓存。不符合预期的布局应使用 CLI 明确指定对应 runtime。目标、runtime、事务备份路径及其父目录不支持符号链接或重解析点（含目录 junction），遇到会拒绝操作，应使用普通目录。
 
@@ -40,8 +40,8 @@ WxUnderlineSwitch.exe --cli revert
 `apply` 应用完整组合，`revert` 撤销完整组合。可追加：
 
 ```bat
-WxUnderlineSwitch.exe --cli status --target "D:\Weixin\4.1.15.56\RadiumWMPF.bin"
-WxUnderlineSwitch.exe --cli apply --target "D:\Weixin\4.1.15.56\RadiumWMPF.bin" --runtime "D:\cache\25799\extracted\runtime"
+WxUnderlineSwitch.exe --cli status --target "D:\Weixin\4.2.1.57\RadiumWMPF.bin"
+WxUnderlineSwitch.exe --cli apply --target "D:\Weixin\4.2.1.57\RadiumWMPF.bin" --runtime "D:\cache\26540\extracted\runtime"
 ```
 
 `--runtime` 指向与选中组件包对应的 `extracted/runtime` 目录，仅用于 CLI。未知文件、异常缓存、未能确认进程已退出时，工具拒绝写入。
@@ -60,7 +60,7 @@ WxUnderlineSwitch.exe --cli apply --target "D:\Weixin\4.1.15.56\RadiumWMPF.bin" 
 
 ## 备份与完整还原
 
-v1.2.0 在修改前把**每个将写入的文件完整备份**，备份及候选副本均回读校验 SHA256。事务记录默认位于：
+v1.3.0 在修改前把**每个将写入的文件完整备份**，备份及候选副本均回读校验 SHA256。事务记录默认位于：
 
 ```
 %LOCALAPPDATA%\WxUnderlineSwitch\transactions\<事务编号>\journal.json
@@ -82,6 +82,8 @@ v1.2.0 在修改前把**每个将写入的文件完整备份**，备份及候选
 
 ## 本机验证记录
 
+### v1.2.0（微信 4.1.15.56 / RadiumWMPF 25799）
+
 2026-10-24，安装同一组合后：
 
 | 项目 | 结果 |
@@ -95,6 +97,14 @@ v1.2.0 在修改前把**每个将写入的文件完整备份**，备份及候选
 原计划观察 24 小时，在用户要求收尾后提前结束，**不记为完整 24 小时通过**。这证明本机该版本组合通过长时间使用验证，不保证所有环境或永久稳定；组合各部分的独立贡献尚未拆分验证。
 
 本机取证（资源监测日志、离线仿真输出、安装回执）不随发布包上传。新版事务测试在临时副本上完成，不改动正在正常使用的微信安装。
+
+### v1.3.0（微信 4.2.1.57 / RadiumWMPF 26540）
+
+2026-12-22 针对升级后的新版重新定位：划线字面量位于组件包 `0x10418423`；flue RVA 由 `0x25f5ca8` 变为 `0x27784f8`；Weixin 摘要比较调用由 `0xb3cc29` 变为 `0xb1e220`（原比较函数 RVA `0x22f690` → `0x1ffa30`，代码填充区 RVA `0x771d100` → `0x7bf4500`）。
+
+离线验证：真实新版文件副本上完成完整 apply / revert 往返并逐字节还原一致；组件包 `zipfile.testzip()` 通过；解压 `flue.dll` 与包内条目一致；新版摘要比较谓词 152 组 Unicorn 仿真通过；合成事务测试与 GUI 桩件冒烟通过。
+
+**v1.3.0 尚未完成长时间实际使用验证**，升级后需用户实测确认；不保证与 v1.2.0 相同的稳定性。
 
 ## 原理
 
@@ -110,7 +120,7 @@ WeixinJSBridge.support_mp_underline = true;
 
 ### 组件完整性校验
 
-本机 `RadiumWMPF.bin` 是含 46 个 stored 条目的 ZIP，开关落在 `runtime/flue.dll` 中。修改后需区分三层信息：
+本机 `RadiumWMPF.bin` 是含 stored 条目的 ZIP，开关落在 `runtime/flue.dll` 中。修改后需区分三层信息：
 
 | 层 | 修改后的状态 | 处理方式 |
 |---|---|---|
@@ -129,8 +139,8 @@ ETW 观察到微信组件线程以包含 `FILE_DELETE_ON_CLOSE` 的选项批量�
 最终组合包含：
 
 1. `true → null` 及 ZIP CRC 修复。
-2. flue RVA `0x25f5ca8` 的初始化调用改为 5 个 NOP。
-3. Weixin RVA `0xb3cc29` 的单个摘要比较调用转向已有代码填充区，只接受实际摘要 `966e57b3d3af82572918113c43ce185d` / 清单摘要 `b256f0a03bf1bc8613af8e860b62717c` 这一对；其他输入回原比较函数。
+2. flue RVA `0x27784f8`（文件偏移 `0x2777af8`）的初始化调用（目标 RVA `0x2b0a2b0`）改为 5 个 NOP。
+3. Weixin RVA `0xb1e220` 的单个摘要比较调用转向 `.text` 尾部填充区 RVA `0x7bf4500`，只接受实际摘要 `753731c66f5d4e67ccd3c96285dc315b` / 清单摘要 `ea7a48ec4f2f071dae84b53128037717` 这一对；其他输入回原比较函数 RVA `0x1ffa30`。
 
 直接修改清单 MD5 的实验使内置浏览器不可用，已撤销；新版保留签名清单原文。不禁用全局删除，不跳过整个主程序组件验证。官方数字签名仍不恢复。
 

@@ -14,24 +14,26 @@ import uuid
 import zipfile
 import zlib
 
-PACKAGE = {"original": "df6e79f846c818ea5c625da09e434fef5f0dead6",
-           "basic": "fa514c5befc8c8fa9cb7f088ecfb5fe9a72e38d0",
-           "combo": "c769afeec1325cf0fc497d1e0d6892c8f023f1b7"}
-DLL = {"original": "2f43ada7d9119288c29ac0f262a034addc5ea520",
-       "combo": "22b3c7e74fa99203885af5eec2a51980b8917a15"}
-FLUE = {"original": "ea866b69ae43732d30fd49628a8ca76fc6c80d96",
-        "basic": "7a5a0e49658e18369f5ca8670deaae710e270e50",
-        "combo": "d9525d8b7d3f6f720924a5e641616ef085f07587"}
+PACKAGE = {"original": "c427c4cb35dd152970b6e17419a4f8c3d2f6c043",
+           "basic": "f26434f99731c8c1e0ed85a68e7ce2d35ab917f0",
+           "combo": "060d5c2818d18e8c917708646f08bc3aed1340f2"}
+DLL = {"original": "867fad75a458d749f34d83b2feba3f0a71ef37ce",
+       "combo": "b91c1613282d21bb24e48af2031dc35be0b000be"}
+FLUE = {"original": "07e26039b9c6df61298cd1acdd1e940072920fad",
+        "basic": "3d00463affb0f63920767070b0e5b15a614ee265",
+        "combo": "03cd5916af3c8282e4f77a8f198cbe12912fbb4d"}
 ENTRY = "runtime/flue.dll"
-CALL_RAW = 0x25F50A8
-CALL = bytes.fromhex("e8f3e43000")
-CONTEXT = bytes.fromhex("488d0dc8ff660b")
-FOLLOWING = bytes.fromhex("4c89e1e87bc2ffff")
-CALL_RVA, COMPARE_RVA, CAVE_RVA = 0xB3CC29, 0x22F690, 0x771D100
+CALL_RAW = 0x2777AF8
+CALL = bytes.fromhex("e8b31d3900")
+CONTEXT = bytes.fromhex("488d0da04f9c0c")
+FOLLOWING = bytes.fromhex("4c89e9e8abc1ffff")
+CALL_RVA, COMPARE_RVA, CAVE_RVA = 0xB1E220, 0x1FFA30, 0x7BF4500
 TEXT_RVA, TEXT_RAW = 0x1000, 0x400
-OLD_VSIZE, NEW_VSIZE = 0x771C0F7, 0x771C200
-ORIGINAL_CALL = bytes.fromhex("e8622a6fff")
-RUNTIME_REL = Path("Tencent/xwechat/xplugin/plugins/RadiumWMPF/25799/extracted/runtime")
+OLD_VSIZE, NEW_VSIZE = 0x7BF347B, 0x7BF3600
+ORIGINAL_CALL = bytes.fromhex("e80b186eff")
+ACTUAL = b"753731c66f5d4e67ccd3c96285dc315b"
+EXPECTED = b"ea7a48ec4f2f071dae84b53128037717"
+RUNTIME_REL = Path("Tencent/xwechat/xplugin/plugins/RadiumWMPF/26540/extracted/runtime")
 WATCH = ("flue.dll", "icudtl.dat", "wmpf_resources.pak", "wmpf_100_percent.pak",
          "wmpf_200_percent.pak", "locales/zh-CN.pak")
 
@@ -69,7 +71,7 @@ def _runtime(package, runtime):
     if runtime is not None:
         return _safe(runtime)
     parts = package.parts
-    if (package.name.lower() != "radiumwmpf.bin" or package.parent.name != "4.1.15.56"
+    if (package.name.lower() != "radiumwmpf.bin" or package.parent.name != "4.2.1.57"
             or package.parent.parent.name.lower() != "weixin"):
         raise ValueError("无法绑定自动缓存路径，请用 --runtime 明确指定对应目录")
     drives = [index for index, part in enumerate(parts) if part.lower() == "drive"]
@@ -147,8 +149,7 @@ def _payload():
         branches.append(len(out))
         emit("00000000")
     emit("4c8b01 4c8b0a")
-    for reg, value in ((8, b"966e57b3d3af82572918113c43ce185d"),
-                       (9, b"b256f0a03bf1bc8613af8e860b62717c")):
+    for reg, value in ((8, ACTUAL), (9, EXPECTED)):
         for offset in range(0, 32, 8):
             emit("48b8")
             out.extend(value[offset:offset + 8])

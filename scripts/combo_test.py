@@ -19,7 +19,7 @@ import offline_combo as combo
 
 REAL_FIXTURES = None
 WORK_DIR = None
-PAYLOAD_SHA256 = "b8fd7394e62838edd8e93177aa5b826eaed156a3391ce7346c8b4088808ce1fc"
+PAYLOAD_SHA256 = "4caaeddd57fcb2e2916d3ca1e39c043c8291fe11a4b98259bb5b42941f5a5006"
 RESOURCE_NAMES = (
     "icudtl.dat", "wmpf_100_percent.pak", "wmpf_200_percent.pak",
     "wmpf_resources.pak", "locales/zh-CN.pak",
