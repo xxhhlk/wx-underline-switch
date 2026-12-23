@@ -12,7 +12,7 @@
     把该字面量 true 改成同长度的 null（falsy），Windows 侧整条特性链即断开。
 
 实现要点：
-    1.3.0 的写入针对 4.2.1.57 基线，使用 offline_combo 的严格文件摘要白名单，组合处理划线开关、
+    1.3.x 的写入针对 4.2.1.57 基线，使用 offline_combo 的严格 SHA-256 文件摘要白名单，组合处理划线开关、
     组件初始化和主程序定向摘要比较。未知版本拒绝写入，已有解压副本同步。
     修改前完整备份，失败回滚；不使用常驻内存注入。
     特征串扫描与 ZIP CRC 辅助函数仍供离线侦察脚本使用。
@@ -29,7 +29,6 @@ import argparse
 import ctypes
 import csv
 import glob
-import hashlib
 import json
 import os
 import queue
@@ -41,7 +40,7 @@ import threading
 import zlib
 
 APP_NAME = "WxUnderlineSwitch"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
 BIN_NAME = "RadiumWMPF.bin"
 NEEDLE = "support_mp_underline"
 LITERAL_LEN = 4
@@ -208,22 +207,6 @@ def summarize(sites):
     if "original" in states:
         return "部分修改"
     return "未知"
-
-
-def sha1_of_file(path, progress=None):
-    h = hashlib.sha1()
-    size = os.path.getsize(path)
-    done = 0
-    with open(path, "rb") as fh:
-        while True:
-            buf = fh.read(CHUNK)
-            if not buf:
-                break
-            h.update(buf)
-            done += len(buf)
-            if progress and size:
-                progress(min(100.0, done * 100.0 / size))
-    return h.hexdigest()
 
 
 # ---------------------------------------------------------------- 进程守卫

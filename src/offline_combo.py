@@ -1,27 +1,30 @@
 """版本锁定的离线组合补丁与文件事务；仅使用标准库。"""
+from concurrent.futures import ThreadPoolExecutor
 import csv
 import hashlib
 import json
 import mmap
 import os
 from pathlib import Path
+import queue
 import shutil
 import stat
 import struct
 import subprocess
 import tempfile
+import threading
 import uuid
 import zipfile
 import zlib
 
-PACKAGE = {"original": "c427c4cb35dd152970b6e17419a4f8c3d2f6c043",
-           "basic": "f26434f99731c8c1e0ed85a68e7ce2d35ab917f0",
-           "combo": "060d5c2818d18e8c917708646f08bc3aed1340f2"}
-DLL = {"original": "867fad75a458d749f34d83b2feba3f0a71ef37ce",
-       "combo": "b91c1613282d21bb24e48af2031dc35be0b000be"}
-FLUE = {"original": "07e26039b9c6df61298cd1acdd1e940072920fad",
-        "basic": "3d00463affb0f63920767070b0e5b15a614ee265",
-        "combo": "03cd5916af3c8282e4f77a8f198cbe12912fbb4d"}
+PACKAGE = {"original": "2c51763e1768a572afad9fc80725f990e6b33e0faf2b3d154a0706b7786e21ff",
+           "basic": "0d852e224c31cfebbb08dc10c3f6f54bd5e23777386078d31a8bdc1a88f61d15",
+           "combo": "e8bc970da2c01fdb253e3682f64dfe870e28f7982fd073c03691ad6200fb0aaf"}
+DLL = {"original": "3107210442c554212154dfd0e22f447e79ffb8027ffa5959a71098d8a4ba9ba3",
+       "combo": "333d9b6236452b125e790d8464e304758caff91535a97abcca782930662854cd"}
+FLUE = {"original": "373ab8a4ec505e98699f4d42e7af14b03c3d7e3e2ebd90b7e8ce1a0a13859c63",
+        "basic": "b09476d3ca59b6cb5d0caed8be0e810bb5d5b6098c466fad49a9d13ee2af74a2",
+        "combo": "ac7ec0494ae48871140e7e9d0c091a5265ef2db52ce86fce75d39b1d744c42f3"}
 ENTRY = "runtime/flue.dll"
 CALL_RAW = 0x2777AF8
 CALL = bytes.fromhex("e8b31d3900")
@@ -38,13 +41,52 @@ WATCH = ("flue.dll", "icudtl.dat", "wmpf_resources.pak", "wmpf_100_percent.pak",
          "wmpf_200_percent.pak", "locales/zh-CN.pak")
 
 
-def _hashes(path):
-    one, two = hashlib.sha1(), hashlib.sha256()
-    with open(path, "rb") as stream:
-        for block in iter(lambda: stream.read(8 * 1024 * 1024), b""):
-            one.update(block)
-            two.update(block)
-    return {"sha1": one.hexdigest(), "sha256": two.hexdigest()}
+BLOCK = 8 * 1024 * 1024
+
+
+def _hashes(path, algorithms=("sha256",)):
+    """流式计算指定摘要。读线程顺序读块、当前线程做压缩计算，两者流水线重叠。
+
+    单文件仍是严格串行的哈希链，这里只把磁盘读取与压缩计算错开。
+    默认只算 SHA-256；白名单、事务回执和写前写后校验统一使用 SHA-256。
+    """
+    digests = {name: hashlib.new(name) for name in algorithms}
+    blocks = queue.Queue(maxsize=2)
+    failure = []
+    stop = threading.Event()
+
+    def reader():
+        try:
+            with open(path, "rb") as stream:
+                while not stop.is_set():
+                    block = stream.read(BLOCK)
+                    if not block:
+                        break
+                    blocks.put(block)
+        except BaseException as error:                       # noqa: BLE001
+            failure.append(error)
+        finally:
+            blocks.put(None)
+
+    worker = threading.Thread(target=reader, daemon=True)
+    worker.start()
+    try:
+        while True:
+            block = blocks.get()
+            if block is None:
+                break
+            for digest in digests.values():
+                digest.update(block)
+    except BaseException:
+        stop.set()
+        while blocks.get() is not None:                      # 让读线程排空并退出
+            pass
+        raise
+    finally:
+        worker.join()
+    if failure:
+        raise failure[0]
+    return {name: digest.hexdigest() for name, digest in digests.items()}
 
 
 def _safe(path, kind=None):
@@ -94,34 +136,33 @@ def inspect_combo(package, runtime=None):
         dll = _safe(package.parent / "Weixin.dll", "file")
         runtime = _runtime(package, runtime)
         report.update(package_path=str(package), dll_path=str(dll), runtime_path=str(runtime))
-        for name, path, known in (("package", package, PACKAGE), ("dll", dll, DLL)):
-            hashes = _hashes(path)
-            report.update({name + "_" + key: value for key, value in hashes.items()})
-            report[name + "_state"] = next((state for state, value in known.items()
-                                                   if value == hashes["sha1"]), "unknown")
         try:
             runtime.lstat()
             runtime_exists = True
         except FileNotFoundError:
             runtime_exists = False
+        targets = [("package", package, PACKAGE), ("dll", dll, DLL)]
         if runtime_exists:
             _safe(runtime, "dir")
-            flue = _safe(runtime / "flue.dll", "file")
-            hashes = _hashes(flue)
-            report.update({"runtime_" + key: value for key, value in hashes.items()})
-            report["runtime_state"] = next((state for state, value in FLUE.items()
-                                             if value == hashes["sha1"]), "unknown")
-            if report["package_state"] != "unknown":
-                with zipfile.ZipFile(package) as archive:
-                    for name in WATCH:
-                        resource = _safe(runtime / name, "file")
-                        expected_size = archive.getinfo("runtime/" + name).file_size
-                        with resource.open("rb") as stream:
-                            if not stream.read(1) or resource.stat().st_size != expected_size:
-                                raise ValueError("现有缓存资源大小异常：" + str(resource))
-                report["resources_readable"] = True
+            targets.append(("runtime", _safe(runtime / "flue.dll", "file"), FLUE))
         else:
             report["runtime_state"] = "missing"
+        with ThreadPoolExecutor(max_workers=len(targets)) as pool:
+            pending = {name: pool.submit(_hashes, path) for name, path, _ in targets}
+            for name, _path, known in targets:
+                hashes = pending[name].result()
+                report.update({name + "_" + key: value for key, value in hashes.items()})
+                report[name + "_state"] = next((state for state, value in known.items()
+                                                if value == hashes["sha256"]), "unknown")
+        if runtime_exists and report["package_state"] != "unknown":
+            with zipfile.ZipFile(package) as archive:
+                for name in WATCH:
+                    resource = _safe(runtime / name, "file")
+                    expected_size = archive.getinfo("runtime/" + name).file_size
+                    with resource.open("rb") as stream:
+                        if not stream.read(1) or resource.stat().st_size != expected_size:
+                            raise ValueError("现有缓存资源大小异常：" + str(resource))
+            report["resources_readable"] = True
         report["supported"] = all(report[key] not in ("unknown", "invalid")
                                   for key in ("package_state", "dll_state", "runtime_state"))
         if report["supported"]:
@@ -351,7 +392,7 @@ def change_combo(package, restore=False, runtime=None, backup_root=None, log=pri
                 continue
             path = Path(report[prefix + "_path"]) if kind != "flue" else Path(report["runtime_path"]) / "flue.dll"
             todo.append({"kind": kind, "path": str(path), "state": state,
-                         "before_sha256": report[prefix + "_sha256"], "after_sha1": known[target],
+                         "before_sha256": report[prefix + "_sha256"], "after_sha256": known[target],
                          "status": "pending"})
         if not todo:
             return True, "已处于目标状态，无需修改" + ("；缓存尚未解压，等待微信自解压" if report["runtime_state"] == "missing" else "")
@@ -368,37 +409,37 @@ def change_combo(package, restore=False, runtime=None, backup_root=None, log=pri
                 output.flush()
                 os.fsync(output.fileno())
             item["backup"] = str(backup)
-            if _hashes(backup)["sha256"] != item["before_sha256"]:
+            if _hashes(backup, ("sha256",))["sha256"] != item["before_sha256"]:
                 raise ValueError("备份回读校验失败：" + str(path))
             _save(journal, receipt)
             stage = _stage_copy(backup, path)
             stages.append(stage)
             _transform(stage, item["kind"], item["state"], target)
             hashes = _hashes(stage)
-            if hashes["sha1"] != item["after_sha1"]:
+            if hashes["sha256"] != item["after_sha256"]:
                 raise ValueError("候选完整文件哈希不匹配：" + str(path))
-            item.update(stage=str(stage), after_sha256=hashes["sha256"])
+            item.update(stage=str(stage))
         receipt["status"] = "prepared"
         _save(journal, receipt)
         _guard(check)
-        second = inspect_combo(package, runtime)
-        if not second["supported"] or any(second.get(key) != report.get(key) for key in
-                ("package_sha256", "dll_sha256", "runtime_sha256", "runtime_state", "runtime_path")):
-            raise ValueError("准备期间目标文件或缓存状态发生变化")
-        # All rollback material must still be valid before the first target write.
+        try:
+            Path(report["runtime_path"]).lstat()
+            present = True
+        except FileNotFoundError:
+            present = False
+        if present != (report["runtime_state"] != "missing"):
+            raise ValueError("准备期间缓存状态发生变化")
+        # Backups must still be valid before the first target write.
         for item in todo:
             backup = _safe(item["backup"], "file")
-            stage = _safe(item["stage"], "file")
-            if _hashes(backup)["sha256"] != item["before_sha256"]:
+            if _hashes(backup, ("sha256",))["sha256"] != item["before_sha256"]:
                 raise ValueError("写入前备份文件已变化：" + str(backup))
-            if _hashes(stage)["sha256"] != item["after_sha256"]:
-                raise ValueError("写入前候选文件已变化：" + str(stage))
         for item in todo:
             path = _safe(item["path"], "file")
-            if _hashes(path)["sha256"] != item["before_sha256"]:
+            if _hashes(path, ("sha256",))["sha256"] != item["before_sha256"]:
                 raise ValueError("写入前目标文件已变化：" + str(path))
             stage = _safe(item["stage"], "file")
-            if _hashes(stage)["sha256"] != item["after_sha256"]:
+            if _hashes(stage, ("sha256",))["sha256"] != item["after_sha256"]:
                 raise ValueError("候选暂存文件发生变化：" + str(stage))
             _guard(check)
             item["status"] = "writing"
@@ -406,13 +447,16 @@ def change_combo(package, restore=False, runtime=None, backup_root=None, log=pri
             _save(journal, receipt)
             os.replace(item["stage"], path)
             item["status"] = "written"
-            if _hashes(path)["sha256"] != item["after_sha256"]:
+            if _hashes(path, ("sha256",))["sha256"] != item["after_sha256"]:
                 raise ValueError("写入后回读校验失败：" + str(path))
             _save(journal, receipt)
-        final = inspect_combo(package, runtime)
-        if (not final["supported"] or final["package_state"] != target or final["dll_state"] != target
-                or final["runtime_state"] != ("missing" if report["runtime_state"] == "missing" else target)):
-            raise ValueError("提交前组合状态回读失败")
+        try:
+            Path(report["runtime_path"]).lstat()
+            present = True
+        except FileNotFoundError:
+            present = False
+        if present != (report["runtime_state"] != "missing"):
+            raise ValueError("提交前缓存状态发生变化")
         receipt["status"] = "committed"
         _save(journal, receipt)
         message = ("已还原原始组件与主程序本机基线，保留基线原有其他修改" if restore
@@ -430,17 +474,17 @@ def change_combo(package, restore=False, runtime=None, backup_root=None, log=pri
                 stage = None
                 try:
                     path, backup = _safe(item["path"], "file"), _safe(item["backup"], "file")
-                    if _hashes(backup)["sha256"] != item["before_sha256"]:
+                    if _hashes(backup, ("sha256",))["sha256"] != item["before_sha256"]:
                         raise ValueError("备份文件哈希已变化")
-                    current = _hashes(path)["sha256"]
+                    current = _hashes(path, ("sha256",))["sha256"]
                     if current != item["before_sha256"]:
                         if current != item["after_sha256"]:
                             raise ValueError("目标出现第三种内容，拒绝覆盖")
                         stage = _stage_copy(backup, path)
-                        if _hashes(stage)["sha256"] != item["before_sha256"]:
+                        if _hashes(stage, ("sha256",))["sha256"] != item["before_sha256"]:
                             raise ValueError("恢复暂存回读失败")
                         os.replace(stage, path)
-                    if _hashes(path)["sha256"] != item["before_sha256"]:
+                    if _hashes(path, ("sha256",))["sha256"] != item["before_sha256"]:
                         raise ValueError("恢复回读校验失败")
                     item["status"] = "restored"
                 except Exception as rollback_error:

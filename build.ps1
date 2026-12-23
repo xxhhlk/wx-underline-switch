@@ -96,12 +96,12 @@ if (Test-Path $exe) {
     $cnName = -join ([char[]](0x5FAE, 0x4FE1, 0x5212, 0x7EBF, 0x5F00, 0x5173))
     $cnExe = Join-Path $root ("dist\" + $cnName + ".exe")
     Copy-Item $exe $cnExe -Force
-    $hash = (Get-FileHash -Algorithm SHA1 $exe).Hash
+    $hash = (Get-FileHash -Algorithm SHA256 $exe).Hash
     Write-Host ""
     Write-Host "Build OK" -ForegroundColor Green
     Write-Host ("  " + $exe)
     Write-Host ("  " + $cnExe)
-    Write-Host ("  SHA1 " + $hash)
+    Write-Host ("  SHA256 " + $hash)
 } else {
     Write-Host "ERROR: output executable not found." -ForegroundColor Red
     exit 1

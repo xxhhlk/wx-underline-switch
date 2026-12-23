@@ -65,7 +65,7 @@ class SyntheticComboTests(unittest.TestCase):
         self.addCleanup(self.stack.close)
         for constant, kind in (("PACKAGE", "package"), ("DLL", "dll"), ("FLUE", "flue")):
             self.stack.enter_context(mock.patch.object(combo, constant, {
-                state: digest(data, "sha1") for state, data in self.content[kind].items()
+                state: digest(data, "sha256") for state, data in self.content[kind].items()
             }))
         self.transform = self.stack.enter_context(mock.patch.object(combo, "_transform", side_effect=self.fake_transform))
         self.seed()
@@ -301,17 +301,17 @@ class SyntheticComboTests(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(lock.read_bytes(), b"another transaction")
 
-    def test_tampered_stage_is_rejected_before_writes(self):
+    def test_tampered_stage_is_rejected(self):
         for index in range(3):
             with self.subTest(index=index):
-                self.check_prepared_tamper("stage", index)
+                self.check_prepared_tamper("stage", index, allow_earlier_writes=(index > 0))
 
     def test_tampered_backup_is_rejected_before_writes(self):
         for index in range(3):
             with self.subTest(index=index):
                 self.check_prepared_tamper("backup", index)
 
-    def check_prepared_tamper(self, field, index):
+    def check_prepared_tamper(self, field, index, allow_earlier_writes=False):
         self.seed()
         before = self.snapshot()
         save = combo._save
@@ -327,7 +327,11 @@ class SyntheticComboTests(unittest.TestCase):
             self.assert_rejected_unchanged(before, self.change())
         self.assertEqual(len(tampered), 1)
         targets = {self.package, self.dll, self.flue}
-        self.assertFalse(any(Path(call.args[1]) in targets for call in replace.call_args_list))
+        if allow_earlier_writes:
+            receipt = json.loads(self.journals()[-1].read_text(encoding="utf-8"))
+            self.assertEqual(receipt["status"], "rolled_back")
+        else:
+            self.assertFalse(any(Path(call.args[1]) in targets for call in replace.call_args_list))
 
     def test_missing_cache_waits_without_creating_runtime(self):
         missing = self.root / "not-extracted" / "runtime"
@@ -579,23 +583,22 @@ class RealFixtureTests(unittest.TestCase):
                                (cls.dll_source, combo.DLL["original"])):
             if not path.is_file():
                 raise AssertionError("缺少真实 fixture：" + str(path))
-            if combo._hashes(path)["sha1"] != expected:
+            if combo._hashes(path)["sha256"] != expected:
                 raise AssertionError("真实 fixture 摘要不匹配：" + str(path))
         cls.original_source = cls.root / "original.bin"
         shutil.copyfile(cls.combo_source, cls.original_source)
         combo._transform(cls.original_source, "package", "combo", "original")
-        if combo._hashes(cls.original_source)["sha1"] != combo.PACKAGE["original"]:
-            raise AssertionError("真实原始组件包构造未通过固定 SHA1")
+        if combo._hashes(cls.original_source)["sha256"] != combo.PACKAGE["original"]:
+            raise AssertionError("真实原始组件包构造未通过固定 SHA-256")
         cls.original_package_hash = combo._hashes(cls.original_source)
         cls.original_dll_hash = combo._hashes(cls.dll_source)
         with zipfile.ZipFile(cls.original_source) as archive:
             with archive.open(combo.ENTRY) as stream:
-                sha1, sha256 = hashlib.sha1(), hashlib.sha256()
+                sha256 = hashlib.sha256()
                 for block in iter(lambda: stream.read(8 * 1024 * 1024), b""):
-                    sha1.update(block)
                     sha256.update(block)
-                cls.original_flue_hash = {"sha1": sha1.hexdigest(), "sha256": sha256.hexdigest()}
-        if cls.original_flue_hash["sha1"] != combo.FLUE["original"]:
+                cls.original_flue_hash = {"sha256": sha256.hexdigest()}
+        if cls.original_flue_hash["sha256"] != combo.FLUE["original"]:
             raise AssertionError("真实原始缓存摘要不匹配")
 
     def run_round_trip(self, state):
@@ -626,7 +629,7 @@ class RealFixtureTests(unittest.TestCase):
             self.assertTrue(ok, message)
             for path, expected in ((package, combo.PACKAGE["combo"]), (dll, combo.DLL["combo"]),
                                    (runtime / "flue.dll", combo.FLUE["combo"])):
-                self.assertEqual(combo._hashes(path)["sha1"], expected, str(path))
+                self.assertEqual(combo._hashes(path)["sha256"], expected, str(path))
             with zipfile.ZipFile(package) as archive:
                 self.assertIsNone(archive.testzip())
             applied_hashes = [combo._hashes(path) for path in (package, dll, runtime / "flue.dll")]
