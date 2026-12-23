@@ -40,7 +40,7 @@ import threading
 import zlib
 
 APP_NAME = "WxUnderlineSwitch"
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.3.2"
 BIN_NAME = "RadiumWMPF.bin"
 NEEDLE = "support_mp_underline"
 LITERAL_LEN = 4
@@ -315,24 +315,61 @@ def zip_refresh_crc(path, inner_offset, log=print):
 
 # ---------------------------------------------------------------- 动作
 
-def apply_patch(path, log=print, progress=None, runtime=None):
+def legacy_backup_root():
+    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    return os.path.join(base, APP_NAME, "transactions")
+
+
+def default_backup_root(target):
+    """事务备份约 1 GB，默认放在组件包所在盘：写入最快，也不占系统盘。"""
+    legacy = legacy_backup_root()
+    drive = os.path.splitdrive(os.path.abspath(target))[0]
+    if not drive or os.path.normcase(os.path.splitdrive(legacy)[0]) == os.path.normcase(drive):
+        return legacy
+    candidate = os.path.join(drive + os.sep, APP_NAME, "transactions")
+    probe = os.path.join(candidate, ".probe-%d" % os.getpid())
+    try:
+        os.makedirs(candidate, exist_ok=True)
+        with open(probe, "w", encoding="ascii"):
+            pass
+        os.unlink(probe)
+    except OSError:
+        return legacy
+    return candidate
+
+
+def resolve_backup_root(target, requested=None):
+    if requested:
+        return requested
+    root = default_backup_root(target)
+    if os.path.normcase(os.path.abspath(root)) != os.path.normcase(os.path.abspath(legacy_backup_root())):
+        from offline_combo import pending_transactions
+        pending_transactions(legacy_backup_root())
+    return root
+
+
+def apply_patch(path, log=print, progress=None, runtime=None, backup_root=None):
     from offline_combo import change_combo
     if progress:
         progress(0)
+    root = resolve_backup_root(path, backup_root)
+    log("事务备份目录：%s" % root)
     result = change_combo(path, runtime=runtime, log=log,
-                          backup_root=os.path.join(config_dir(), "transactions"),
+                          backup_root=root,
                           process_check=weixin_running)
     if progress:
         progress(100)
     return result
 
 
-def revert_patch(path, log=print, progress=None, runtime=None):
+def revert_patch(path, log=print, progress=None, runtime=None, backup_root=None):
     from offline_combo import change_combo
     if progress:
         progress(0)
+    root = resolve_backup_root(path, backup_root)
+    log("事务备份目录：%s" % root)
     result = change_combo(path, restore=True, runtime=runtime, log=log,
-                          backup_root=os.path.join(config_dir(), "transactions"),
+                          backup_root=root,
                           process_check=weixin_running)
     if progress:
         progress(100)
@@ -436,6 +473,23 @@ def run_gui():
     btn_browse = ttk.Button(path_row, text="浏览", width=8, command=browse)
     btn_browse.pack(side="left", padx=(px(6), 0))
 
+    backup_row = ttk.Frame(outer)
+    backup_row.pack(fill="x", pady=(px(6), 0))
+    ttk.Label(backup_row, text="备份目录").pack(side="left")
+    backup_var = tk.StringVar(value=str(load_config().get("backup_root") or ""))
+    backup_entry = ttk.Entry(backup_row, textvariable=backup_var)
+    backup_entry.pack(side="left", fill="x", expand=True, padx=(px(6), 0))
+
+    def browse_backup():
+        chosen = filedialog.askdirectory(title="选择事务备份目录")
+        if chosen:
+            backup_var.set(chosen)
+
+    btn_backup = ttk.Button(backup_row, text="浏览", width=8, command=browse_backup)
+    btn_backup.pack(side="left", padx=(px(6), 0))
+    ttk.Label(outer, text="留空则默认使用组件包所在盘的 %s\\transactions" % APP_NAME,
+              foreground="#555").pack(anchor="w", pady=(px(2), 0))
+
     info = ttk.LabelFrame(outer, text=" 状态 ", padding=px(10))
     info.pack(fill="x", pady=px(10))
     status_var = tk.StringVar(value="检测中…")
@@ -505,7 +559,7 @@ def run_gui():
 
     def set_busy(flag, hint=""):
         state["busy"] = flag
-        for b in (btn_apply, btn_revert, btn_refresh, btn_browse, entry):
+        for b in (btn_apply, btn_revert, btn_refresh, btn_browse, btn_backup, entry, backup_entry):
             b.configure(state="disabled" if flag else "normal")
         if hint:
             status_var.set(hint)
@@ -545,6 +599,7 @@ def run_gui():
         state["path"] = path
         cfg = load_config()
         cfg["target"] = path
+        cfg["backup_root"] = backup_var.get().strip()
         save_config(cfg)
         threading.Thread(target=work, daemon=True).start()
 
@@ -565,7 +620,8 @@ def run_gui():
 
         def work():
             try:
-                ok, msg = apply_patch(path, log, ui_progress)
+                ok, msg = apply_patch(path, log, ui_progress,
+                                      backup_root=backup_var.get().strip() or None)
             except Exception as exc:                      # noqa: BLE001
                 ok, msg = False, "操作异常：%s" % exc
 
@@ -592,7 +648,8 @@ def run_gui():
 
         def work():
             try:
-                ok, msg = revert_patch(path, log, ui_progress)
+                ok, msg = revert_patch(path, log, ui_progress,
+                                       backup_root=backup_var.get().strip() or None)
             except Exception as exc:                      # noqa: BLE001
                 ok, msg = False, "操作异常：%s" % exc
 
@@ -641,7 +698,7 @@ def _ensure_console():
         pass
 
 
-def run_cli(action, target, runtime=None):
+def run_cli(action, target, runtime=None, backup_root=None):
     _ensure_console()
     if sys.stdout is None:
         return 2
@@ -658,7 +715,7 @@ def run_cli(action, target, runtime=None):
             return 0 if report["supported"] else 1
         if action in ("apply", "revert"):
             operation = apply_patch if action == "apply" else revert_patch
-            ok, msg = operation(path, runtime=runtime)
+            ok, msg = operation(path, runtime=runtime, backup_root=backup_root)
             print(msg)
             return 0 if ok else 1
     except (OSError, ValueError, RuntimeError) as exc:
@@ -675,13 +732,16 @@ def main():
                         help="命令行模式；apply/revert处理完整组合")
     parser.add_argument("--target", help="RadiumWMPF.bin 路径")
     parser.add_argument("--runtime", help="手动指定对应 extracted/runtime 目录，仅用于CLI")
+    parser.add_argument("--backup-root", help="事务备份目录；默认与组件包同盘")
     if sys.argv[1:]:
         _ensure_console()
     args = parser.parse_args()
     if args.runtime and not args.cli:
         parser.error("--runtime 必须与 --cli 一起使用")
+    if args.backup_root and not args.cli:
+        parser.error("--backup-root 必须与 --cli 一起使用")
     if args.cli:
-        return run_cli(args.cli, args.target, args.runtime)
+        return run_cli(args.cli, args.target, args.runtime, args.backup_root)
     run_gui()
     return 0
 

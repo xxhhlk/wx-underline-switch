@@ -4,7 +4,7 @@
 
 **[下载最新版](https://github.com/xxhhlk/wx-underline-switch/releases/latest)** · `WxUnderlineSwitch.exe`
 
-> **v1.3.1 是面向微信 4.2.1.57 / RadiumWMPF 26540 的版本锁定离线组合版。** 同时处理划线开关、组件校验初始化和主程序的一处摘要比较，并同步已识别的解压副本。无需常驻内存注入。只支持下列文件基线，不支持的文件会拒绝写入；不再对任意版本只改划线开关。白名单与事务校验统一使用 SHA-256。
+> **v1.3.2 是面向微信 4.2.1.57 / RadiumWMPF 26540 的版本锁定离线组合版。** 同时处理划线开关、组件校验初始化和主程序的一处摘要比较，并同步已识别的解压副本。无需常驻内存注入。只支持下列文件基线，不支持的文件会拒绝写入；不再对任意版本只改划线开关。白名单与事务校验统一使用 SHA-256。
 
 ## 支持范围
 
@@ -42,9 +42,10 @@ WxUnderlineSwitch.exe --cli revert
 ```bat
 WxUnderlineSwitch.exe --cli status --target "D:\Weixin\4.2.1.57\RadiumWMPF.bin"
 WxUnderlineSwitch.exe --cli apply --target "D:\Weixin\4.2.1.57\RadiumWMPF.bin" --runtime "D:\cache\26540\extracted\runtime"
+WxUnderlineSwitch.exe --cli apply --target "D:\Weixin\4.2.1.57\RadiumWMPF.bin" --backup-root "E:\wx-backups"
 ```
 
-`--runtime` 指向与选中组件包对应的 `extracted/runtime` 目录，仅用于 CLI。未知文件、异常缓存、未能确认进程已退出时，工具拒绝写入。
+`--runtime` 指向与选中组件包对应的 `extracted/runtime` 目录，仅用于 CLI。`--backup-root` 指定事务备份目录，仅用于 CLI；不给则用组件包所在盘的默认目录。未知文件、异常缓存、未能确认进程已退出时，工具拒绝写入。
 
 ### 状态含义
 
@@ -60,11 +61,13 @@ WxUnderlineSwitch.exe --cli apply --target "D:\Weixin\4.2.1.57\RadiumWMPF.bin" -
 
 ## 备份与完整还原
 
-v1.3.1 在修改前把**每个将写入的文件完整备份**，备份及候选副本均回读校验 SHA256。事务记录默认位于：
+v1.3.2 在修改前把**每个将写入的文件完整备份**，备份及候选副本均回读校验 SHA256。事务记录默认位于组件包所在盘：
 
 ```
-%LOCALAPPDATA%\WxUnderlineSwitch\transactions\<事务编号>\journal.json
+<组件包所在盘>:\WxUnderlineSwitch\transactions\<事务编号>\journal.json
 ```
+
+完整备份约 1 GB，写入量是整个流程里最慢的一步（`fsync` 强制落盘），所以默认放在组件包所在盘而不是系统盘。GUI 的「备份目录」或 CLI `--backup-root` 可改；留空即用默认。旧版默认目录 `%LOCALAPPDATA%\WxUnderlineSwitch\transactions` 仍会被检查，若其中留有未完成事务或事务锁，工具会拒绝继续。
 
 配置中的旧版 `backups` 只有摘要和偏移，不能代替新版完整文件备份。
 
@@ -114,6 +117,14 @@ v1.3.1 在修改前把**每个将写入的文件完整备份**，备份及候选
 - 实测（本机，warm cache，真实副本）：`inspect_combo` 1.27 s → 0.29 s；`apply` 17.6 s → 8.2 s；`revert` 8.6 s → 7.7 s；全部只算 SHA-256。
 - 校验点与事务安全语义未变，真实副本 apply → revert 仍逐字节还原一致。
 - v1.3.1 与 v1.3.0 使用同一份 4.2.1.57 / 26540 基线，同样尚未完成长时间实际使用验证。
+
+### v1.3.2（事务备份目录默认改为组件包所在盘）
+
+- 实测定位：v1.3.1 在 GUI 里点「关闭划线」仍要 20 多秒，瓶颈不是哈希（21 次共 4.2 s），而是把约 1 GB 完整备份 `fsync` 落盘到系统盘（`%LOCALAPPDATA%`），9 次大文件 `fsync` 共 11.9 s，其中 3 个备份文件 2.26 s / 5.72 s / 3.07 s；事务日志等小文件 `fsync` 13 次合计仅 0.04 s。
+- 默认事务目录改为组件包所在盘的 `WxUnderlineSwitch\transactions`，GUI 新增「备份目录」输入框、CLI 新增 `--backup-root`，留空用默认。
+- 旧默认目录仍会被检查未完成事务与事务锁，避免切换目录后漏掉未恢复的修改。
+- 实测（本机，真实副本）：`apply` 21.6 s → 10.2 s，`revert` 9.8 s；备份写在 D 盘时大文件 `fsync` 约 0.8 s。
+- 补丁点、白名单与校验点未变；真实副本 apply → revert 仍逐字节还原一致，同样尚未完成长时间实际使用验证。
 
 ## 原理
 

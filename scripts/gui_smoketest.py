@@ -104,7 +104,7 @@ def main():
             patch.object(offline_combo, "inspect_combo", return_value=report) as scan:
         app.run_gui()
         scan.assert_called_once_with(target)
-        save.assert_called_once_with({"target": target})
+        save.assert_called_once_with({"target": target, "backup_root": ""})
     print("SMOKE OK：构造、扫描队列、忙时拒绝关闭及空闲关闭均通过；未读写用户配置")
 
 

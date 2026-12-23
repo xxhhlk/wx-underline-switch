@@ -42,6 +42,7 @@ WATCH = ("flue.dll", "icudtl.dat", "wmpf_resources.pak", "wmpf_100_percent.pak",
 
 
 BLOCK = 8 * 1024 * 1024
+FILE_ATTRIBUTE_COMPRESSED = 0x800
 
 
 def _hashes(path, algorithms=("sha256",)):
@@ -337,6 +338,17 @@ def _pending(root):
                     raise ValueError("存在未完成事务，请先检查备份恢复：" + str(journal))
 
 
+def pending_transactions(root):
+    """检查事务目录里是否有未完成事务或遗留事务锁；目录不存在视为干净。"""
+    root = Path(root)
+    if not root.is_dir():
+        return
+    _safe(root, "dir")
+    if _safe(root / "transaction.lock").exists():
+        raise ValueError("存在事务锁，可能有未完成事务，请先检查备份目录：" + str(root))
+    _pending(root)
+
+
 def _stage_copy(source, destination):
     _safe(destination, "file")
     descriptor, name = tempfile.mkstemp(prefix=".wxcombo-", suffix=".stage", dir=destination.parent)
@@ -373,6 +385,8 @@ def change_combo(package, restore=False, runtime=None, backup_root=None, log=pri
         root = _safe(backup_root)
         root.mkdir(parents=True, exist_ok=True)
         _safe(root, "dir")
+        if getattr(root.stat(), "st_file_attributes", 0) & FILE_ATTRIBUTE_COMPRESSED:
+            emit("警告：备份目录启用了 NTFS 压缩，完整备份写入会明显变慢，建议改用未压缩目录")
         lock_path = _safe(root / "transaction.lock")
         try:
             with lock_path.open("xb") as stream:
