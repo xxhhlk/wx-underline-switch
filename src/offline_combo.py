@@ -1,4 +1,4 @@
-"""版本锁定的离线组合补丁与文件事务；仅使用标准库。"""
+"""多版本离线组合补丁与文件事务；仅使用标准库。"""
 from concurrent.futures import ThreadPoolExecutor
 import csv
 import hashlib
@@ -17,39 +17,134 @@ import uuid
 import zipfile
 import zlib
 
-PACKAGE = {"original": "2c51763e1768a572afad9fc80725f990e6b33e0faf2b3d154a0706b7786e21ff",
-           "basic": "0d852e224c31cfebbb08dc10c3f6f54bd5e23777386078d31a8bdc1a88f61d15",
-           "combo": "e8bc970da2c01fdb253e3682f64dfe870e28f7982fd073c03691ad6200fb0aaf"}
-DLL = {"original": "3107210442c554212154dfd0e22f447e79ffb8027ffa5959a71098d8a4ba9ba3",
-       "combo": "333d9b6236452b125e790d8464e304758caff91535a97abcca782930662854cd"}
-FLUE = {"original": "373ab8a4ec505e98699f4d42e7af14b03c3d7e3e2ebd90b7e8ce1a0a13859c63",
-        "basic": "b09476d3ca59b6cb5d0caed8be0e810bb5d5b6098c466fad49a9d13ee2af74a2",
-        "combo": "ac7ec0494ae48871140e7e9d0c091a5265ef2db52ce86fce75d39b1d744c42f3"}
 ENTRY = "runtime/flue.dll"
-CALL_RAW = 0x2777AF8
-CALL = bytes.fromhex("e8b31d3900")
-CONTEXT = bytes.fromhex("488d0da04f9c0c")
-FOLLOWING = bytes.fromhex("4c89e9e8abc1ffff")
-CALL_RVA, COMPARE_RVA, CAVE_RVA = 0xB1E220, 0x1FFA30, 0x7BF4500
-TEXT_RVA, TEXT_RAW = 0x1000, 0x400
-OLD_VSIZE, NEW_VSIZE = 0x7BF347B, 0x7BF3600
-ORIGINAL_CALL = bytes.fromhex("e80b186eff")
-ACTUAL = b"753731c66f5d4e67ccd3c96285dc315b"
-EXPECTED = b"ea7a48ec4f2f071dae84b53128037717"
-RUNTIME_REL = Path("Tencent/xwechat/xplugin/plugins/RadiumWMPF/26540/extracted/runtime")
 WATCH = ("flue.dll", "icudtl.dat", "wmpf_resources.pak", "wmpf_100_percent.pak",
          "wmpf_200_percent.pak", "locales/zh-CN.pak")
-
-
 BLOCK = 8 * 1024 * 1024
 FILE_ATTRIBUTE_COMPRESSED = 0x800
+
+SPECS = [
+    {
+        "name": "4.2.2.8 / RadiumWMPF 26772",
+        "wechat": "4.2.2.8",
+        "radium": "26772",
+        "algorithm": "sha256",
+        "package": {
+            "original": "3b21b9e7be50aad39ec1ca66f7df76df2397f93c0c7a7f29e70225de2ec318eb",
+            "basic": "d127568b62a6f9a7c76a5c323e1685105e865887617d04533c7a1db1ecea879a",
+            "combo": "691c7cc1638ec95ced864fdc1bd45a0b0400141f3fccdab24bb79c8611eb2344",
+        },
+        "dll": {
+            "original": "a57e1f34493c9f108a07cd864894a6d537a51d93fdc777a52e422b9fa618a796",
+            "combo": "84d3ba43be5e5b9974feef7911102a542eb96e70b7b2c6b721679c87b23667a3",
+        },
+        "flue": {
+            "original": "57775412f0973a58b650e96fa4be0bf26caf1c1f6cc94982dba9657536ae0156",
+            "basic": "5ec942108d624fe7dda2a6bf297ea1a3010e6f010b77f10e927813db97d2df56",
+            "combo": "f83d154cbe35d1f6d7637968a0c868da35932a3e432b478023073e65f8fdd51e",
+        },
+        "call_raw": 0x278A938,
+        "call": bytes.fromhex("e893043b00"),
+        "context": bytes.fromhex("488d0d88be9e0c"),
+        "following": bytes.fromhex("4c89e9e8abc1ffff"),
+        "call_rva": 0xB52EF0,
+        "compare_rva": 0x21F9D0,
+        "cave_rva": 0x72878B0,
+        "text_rva": 0x1000,
+        "text_raw": 0x400,
+        "old_vsize": 0x7E7CF59,
+        "new_vsize": 0x7E7D000,
+        "original_call": bytes.fromhex("e8dbca6cff"),
+        "actual": b"089ed2e22e14622e61ec65901066e628",
+        "expected": b"1d5d3bd8633126b5abb2c4e1c72da51a",
+    },
+    {
+        "name": "4.2.1.57 / RadiumWMPF 26540",
+        "wechat": "4.2.1.57",
+        "radium": "26540",
+        "algorithm": "sha256",
+        "package": {
+            "original": "2c51763e1768a572afad9fc80725f990e6b33e0faf2b3d154a0706b7786e21ff",
+            "basic": "0d852e224c31cfebbb08dc10c3f6f54bd5e23777386078d31a8bdc1a88f61d15",
+            "combo": "e8bc970da2c01fdb253e3682f64dfe870e28f7982fd073c03691ad6200fb0aaf",
+        },
+        "dll": {
+            "original": "3107210442c554212154dfd0e22f447e79ffb8027ffa5959a71098d8a4ba9ba3",
+            "combo": "333d9b6236452b125e790d8464e304758caff91535a97abcca782930662854cd",
+        },
+        "flue": {
+            "original": "373ab8a4ec505e98699f4d42e7af14b03c3d7e3e2ebd90b7e8ce1a0a13859c63",
+            "basic": "b09476d3ca59b6cb5d0caed8be0e810bb5d5b6098c466fad49a9d13ee2af74a2",
+            "combo": "ac7ec0494ae48871140e7e9d0c091a5265ef2db52ce86fce75d39b1d744c42f3",
+        },
+        "call_raw": 0x2777AF8,
+        "call": bytes.fromhex("e8b31d3900"),
+        "context": bytes.fromhex("488d0da04f9c0c"),
+        "following": bytes.fromhex("4c89e9e8abc1ffff"),
+        "call_rva": 0xB1E220,
+        "compare_rva": 0x1FFA30,
+        "cave_rva": 0x7BF4500,
+        "text_rva": 0x1000,
+        "text_raw": 0x400,
+        "old_vsize": 0x7BF347B,
+        "new_vsize": 0x7BF3600,
+        "original_call": bytes.fromhex("e80b186eff"),
+        "actual": b"753731c66f5d4e67ccd3c96285dc315b",
+        "expected": b"ea7a48ec4f2f071dae84b53128037717",
+    },
+    {
+        "name": "4.1.15.56 / RadiumWMPF 25799",
+        "wechat": "4.1.15.56",
+        "radium": "25799",
+        "algorithm": "sha1",
+        "package": {
+            "original": "df6e79f846c818ea5c625da09e434fef5f0dead6",
+            "basic": "fa514c5befc8c8fa9cb7f088ecfb5fe9a72e38d0",
+            "combo": "c769afeec1325cf0fc497d1e0d6892c8f023f1b7",
+        },
+        "dll": {
+            "original": "2f43ada7d9119288c29ac0f262a034addc5ea520",
+            "combo": "22b3c7e74fa99203885af5eec2a51980b8917a15",
+        },
+        "flue": {
+            "original": "ea866b69ae43732d30fd49628a8ca76fc6c80d96",
+            "basic": "7a5a0e49658e18369f5ca8670deaae710e270e50",
+            "combo": "d9525d8b7d3f6f720924a5e641616ef085f07587",
+        },
+        "call_raw": 0x25F50A8,
+        "call": bytes.fromhex("e8f3e43000"),
+        "context": bytes.fromhex("488d0dc8ff660b"),
+        "following": bytes.fromhex("4c89e1e87bc2ffff"),
+        "call_rva": 0xB3CC29,
+        "compare_rva": 0x22F690,
+        "cave_rva": 0x771D100,
+        "text_rva": 0x1000,
+        "text_raw": 0x400,
+        "old_vsize": 0x771C0F7,
+        "new_vsize": 0x771C200,
+        "original_call": bytes.fromhex("e8622a6fff"),
+        "actual": b"966e57b3d3af82572918113c43ce185d",
+        "expected": b"b256f0a03bf1bc8613af8e860b62717c",
+    },
+]
+
+
+def spec_for_version(wechat_version):
+    for spec in SPECS:
+        if spec["wechat"] == wechat_version:
+            return spec
+    raise ValueError("未知版本：" + str(wechat_version))
+
+
+def supported_versions():
+    return "、".join(spec["name"] for spec in SPECS)
 
 
 def _hashes(path, algorithms=("sha256",)):
     """流式计算指定摘要。读线程顺序读块、当前线程做压缩计算，两者流水线重叠。
 
     单文件仍是严格串行的哈希链，这里只把磁盘读取与压缩计算错开。
-    默认只算 SHA-256；白名单、事务回执和写前写后校验统一使用 SHA-256。
+    每个版本规格声明自己的白名单算法（新版本为 SHA-256，旧版 25799 沿用 SHA-1）。
     """
     digests = {name: hashlib.new(name) for name in algorithms}
     blocks = queue.Queue(maxsize=2)
@@ -90,6 +185,10 @@ def _hashes(path, algorithms=("sha256",)):
     return {name: digest.hexdigest() for name, digest in digests.items()}
 
 
+def _digest(path, algorithm):
+    return _hashes(path, (algorithm,))[algorithm]
+
+
 def _safe(path, kind=None):
     path = Path(os.path.abspath(os.fspath(path)))
     for part in [*reversed(path.parents), path]:
@@ -110,51 +209,80 @@ def _safe(path, kind=None):
     return path
 
 
-def _runtime(package, runtime):
+def _runtime(package, runtime, spec):
     if runtime is not None:
         return _safe(runtime)
     parts = package.parts
-    if (package.name.lower() != "radiumwmpf.bin" or package.parent.name != "4.2.1.57"
+    if (package.name.lower() != "radiumwmpf.bin" or package.parent.name != spec["wechat"]
             or package.parent.parent.name.lower() != "weixin"):
         raise ValueError("无法绑定自动缓存路径，请用 --runtime 明确指定对应目录")
     drives = [index for index, part in enumerate(parts) if part.lower() == "drive"]
     if len(drives) > 1:
         raise ValueError("沙盒路径不明确，请用 --runtime 指定")
+    relative = Path("Tencent/xwechat/xplugin/plugins/RadiumWMPF") / spec["radium"] / "extracted/runtime"
     if drives:
         root = Path(*parts[:drives[0]])
-        return _safe(root / "user/current/AppData/Roaming" / RUNTIME_REL)
+        return _safe(root / "user/current/AppData/Roaming" / relative)
     appdata = os.environ.get("APPDATA")
     if not appdata:
         raise ValueError("未设置 APPDATA，请显式指定 runtime 目录")
-    return _safe(Path(appdata) / RUNTIME_REL)
+    return _safe(Path(appdata) / relative)
+
+
+def _match_package(package):
+    """按组件包摘要识别版本规格；返回 (spec, state, digest)。"""
+    lookup = _hashes(package, ("sha256",))
+    for spec in SPECS:
+        if spec["algorithm"] != "sha256":
+            continue
+        for state, value in spec["package"].items():
+            if value and value == lookup["sha256"]:
+                return spec, state, lookup["sha256"]
+    sha1 = _hashes(package, ("sha1",))["sha1"]
+    for spec in SPECS:
+        if spec["algorithm"] != "sha1":
+            continue
+        for state, value in spec["package"].items():
+            if value and value == sha1:
+                return spec, state, sha1
+    return None, "unknown", lookup["sha256"]
 
 
 def inspect_combo(package, runtime=None):
     report = {"supported": False, "summary": "不支持此组合", "package_state": "unknown",
-              "dll_state": "unknown", "runtime_state": "unknown", "runtime_path": None}
+              "dll_state": "unknown", "runtime_state": "unknown", "runtime_path": None,
+              "spec": None, "algorithm": None}
     try:
         package = _safe(package, "file")
         dll = _safe(package.parent / "Weixin.dll", "file")
-        runtime = _runtime(package, runtime)
+        spec, package_state, package_digest = _match_package(package)
+        if spec is None:
+            report.update(package_path=str(package), dll_path=str(dll), package_sha256=package_digest)
+            raise ValueError("不支持此版本组合：组件包不在任何已识别基线中")
+        algorithm = spec["algorithm"]
+        report.update(spec=spec["name"], algorithm=algorithm)
+        runtime = _runtime(package, runtime, spec)
         report.update(package_path=str(package), dll_path=str(dll), runtime_path=str(runtime))
+        report["package_state"] = package_state
+        report["package_" + algorithm] = package_digest
         try:
             runtime.lstat()
             runtime_exists = True
         except FileNotFoundError:
             runtime_exists = False
-        targets = [("package", package, PACKAGE), ("dll", dll, DLL)]
+        targets = [("dll", dll, spec["dll"])]
         if runtime_exists:
             _safe(runtime, "dir")
-            targets.append(("runtime", _safe(runtime / "flue.dll", "file"), FLUE))
+            targets.append(("runtime", _safe(runtime / "flue.dll", "file"), spec["flue"]))
         else:
             report["runtime_state"] = "missing"
         with ThreadPoolExecutor(max_workers=len(targets)) as pool:
-            pending = {name: pool.submit(_hashes, path) for name, path, _ in targets}
+            pending = {name: pool.submit(_hashes, path, (algorithm,)) for name, path, _ in targets}
             for name, _path, known in targets:
-                hashes = pending[name].result()
-                report.update({name + "_" + key: value for key, value in hashes.items()})
-                report[name + "_state"] = next((state for state, value in known.items()
-                                                if value == hashes["sha256"]), "unknown")
+                value = pending[name].result()[algorithm]
+                report[name + "_" + algorithm] = value
+                report[name + "_state"] = next((state for state, digest in known.items()
+                                                if digest and digest == value), "unknown")
         if runtime_exists and report["package_state"] != "unknown":
             with zipfile.ZipFile(package) as archive:
                 for name in WATCH:
@@ -164,17 +292,17 @@ def inspect_combo(package, runtime=None):
                         if not stream.read(1) or resource.stat().st_size != expected_size:
                             raise ValueError("现有缓存资源大小异常：" + str(resource))
             report["resources_readable"] = True
-        report["supported"] = all(report[key] not in ("unknown", "invalid")
-                                  for key in ("package_state", "dll_state", "runtime_state"))
+        report["supported"] = report["package_state"] not in ("unknown", "invalid") and all(
+            report[key] not in ("unknown", "invalid") for key in ("dll_state", "runtime_state"))
         if report["supported"]:
-            report["summary"] = "支持此版本组合；组件包：%s，Weixin.dll：%s，缓存：%s" % (
-                report["package_state"], report["dll_state"], report["runtime_state"])
+            report["summary"] = "支持此版本组合（%s）；组件包：%s，Weixin.dll：%s，缓存：%s" % (
+                spec["name"], report["package_state"], report["dll_state"], report["runtime_state"])
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
         report["summary"] = str(error)
     return report
 
 
-def _payload():
+def _payload(spec):
     out, branches = bytearray(), []
     def emit(value):
         out.extend(bytes.fromhex(value))
@@ -191,7 +319,7 @@ def _payload():
         branches.append(len(out))
         emit("00000000")
     emit("4c8b01 4c8b0a")
-    for reg, value in ((8, ACTUAL), (9, EXPECTED)):
+    for reg, value in ((8, spec["actual"]), (9, spec["expected"])):
         for offset in range(0, 32, 8):
             emit("48b8")
             out.extend(value[offset:offset + 8])
@@ -200,7 +328,7 @@ def _payload():
     emit("b801000000 c3")
     fallback = len(out)
     emit("e9")
-    out.extend(struct.pack("<i", COMPARE_RVA - (CAVE_RVA + len(out) + 4)))
+    out.extend(struct.pack("<i", spec["compare_rva"] - (spec["cave_rva"] + len(out) + 4)))
     for offset in branches:
         struct.pack_into("<i", out, offset, fallback - offset - 4)
     if len(out) > 0x100:
@@ -208,7 +336,7 @@ def _payload():
     return bytes(out)
 
 
-def _locations(data):
+def _locations(data, spec):
     peoff = struct.unpack_from("<I", data, 0x3C)[0]
     if data[peoff:peoff + 4] != b"PE\0\0":
         raise ValueError("不是 PE 文件")
@@ -218,7 +346,7 @@ def _locations(data):
         offset = peoff + 24 + optlen + index * 40
         if data[offset:offset + 8].rstrip(b"\0") == b".text":
             vsize, rva, rawsize, raw = struct.unpack_from("<IIII", data, offset + 8)
-            if (rva, raw, rawsize) != (TEXT_RVA, TEXT_RAW, NEW_VSIZE):
+            if (rva, raw, rawsize) != (spec["text_rva"], spec["text_raw"], spec["new_vsize"]):
                 raise ValueError(".text 映射不匹配")
             return offset + 8, vsize
     raise ValueError("缺少 .text 节")
@@ -253,35 +381,37 @@ def _entry(path):
             stream.seek(nlen + elen + clen, 1)
 
 
-def _transform(path, kind, state, target):
+def _transform(path, kind, state, target, spec):
     start, size, local_crc, central_crc = _entry(path) if kind == "package" else (0, path.stat().st_size, 0, 0)
     with open(path, "r+b") as stream, mmap.mmap(stream.fileno(), 0) as data:
         if kind == "dll":
-            vsize_off, vsize = _locations(data)
-            call_off, cave_off = TEXT_RAW + CALL_RVA - TEXT_RVA, TEXT_RAW + CAVE_RVA - TEXT_RVA
-            code = _payload()
-            call = b"\xe8" + struct.pack("<i", CAVE_RVA - CALL_RVA - 5)
-            if (vsize != (OLD_VSIZE if state == "original" else NEW_VSIZE)
-                    or data[call_off:call_off + 5] != (ORIGINAL_CALL if state == "original" else call)
+            vsize_off, vsize = _locations(data, spec)
+            call_off = spec["text_raw"] + spec["call_rva"] - spec["text_rva"]
+            cave_off = spec["text_raw"] + spec["cave_rva"] - spec["text_rva"]
+            code = _payload(spec)
+            call = b"\xe8" + struct.pack("<i", spec["cave_rva"] - spec["call_rva"] - 5)
+            original = spec["original_call"]
+            if (vsize != (spec["old_vsize"] if state == "original" else spec["new_vsize"])
+                    or data[call_off:call_off + 5] != (original if state == "original" else call)
                     or data[cave_off:cave_off + 0x100] != (b"\xcc" * 0x100 if state == "original"
                                                                          else code + b"\xcc" * (0x100 - len(code)))):
                 raise ValueError("Weixin.dll 指令或填充区不匹配")
-            data[call_off:call_off + 5] = ORIGINAL_CALL if target == "original" else call
+            data[call_off:call_off + 5] = original if target == "original" else call
             data[cave_off:cave_off + len(code)] = b"\xcc" * len(code) if target == "original" else code
-            struct.pack_into("<I", data, vsize_off, OLD_VSIZE if target == "original" else NEW_VSIZE)
+            struct.pack_into("<I", data, vsize_off, spec["old_vsize"] if target == "original" else spec["new_vsize"])
         else:
             old = ("support_mp_underline = " + ("true" if state == "original" else "null")).encode("utf-16-le")
             new = ("support_mp_underline = " + ("true" if target == "original" else "null")).encode("utf-16-le")
             literal = data.find(old, start, start + size)
             if literal < 0 or data.find(old, literal + len(old), start + size) >= 0:
                 raise ValueError("划线字面量不唯一或缺失")
-            site = start + CALL_RAW
-            if (data[site:site + 5] != (b"\x90" * 5 if state == "combo" else CALL)
-                    or data[site - len(CONTEXT):site] != CONTEXT
-                    or data[site + 5:site + 5 + len(FOLLOWING)] != FOLLOWING):
+            site = start + spec["call_raw"]
+            if (data[site:site + 5] != (b"\x90" * 5 if state == "combo" else spec["call"])
+                    or data[site - len(spec["context"]):site] != spec["context"]
+                    or data[site + 5:site + 5 + len(spec["following"])] != spec["following"]):
                 raise ValueError("flue.dll 指令上下文不匹配")
             data[literal:literal + len(old)] = new
-            data[site:site + 5] = CALL if target == "original" else b"\x90" * 5
+            data[site:site + 5] = spec["call"] if target != "combo" else b"\x90" * 5
             if kind == "package":
                 crc = 0
                 for offset in range(start, start + size, 8 * 1024 * 1024):
@@ -364,6 +494,13 @@ def _stage_copy(source, destination):
         raise
 
 
+def _spec_by_name(name):
+    for spec in SPECS:
+        if spec["name"] == name:
+            return spec
+    raise ValueError("未知版本规格：" + str(name))
+
+
 def change_combo(package, restore=False, runtime=None, backup_root=None, log=print, process_check=None):
     receipt, journal, stages, lock = None, None, [], None
     check = process_check if process_check is not None else _process_check
@@ -377,6 +514,8 @@ def change_combo(package, restore=False, runtime=None, backup_root=None, log=pri
         report = inspect_combo(package, runtime)
         if not report["supported"]:
             raise ValueError("不支持修改：" + report["summary"])
+        spec = _spec_by_name(report["spec"])
+        algorithm = spec["algorithm"]
         if backup_root is None:
             local = os.environ.get("LOCALAPPDATA")
             if not local:
@@ -399,14 +538,14 @@ def change_combo(package, restore=False, runtime=None, backup_root=None, log=pri
         _pending(root)
         target = "original" if restore else "combo"
         todo = []
-        for kind, prefix, known in (("dll", "dll", DLL), ("package", "package", PACKAGE),
-                                    ("flue", "runtime", FLUE)):
+        for kind, prefix in (("dll", "dll"), ("package", "package"), ("flue", "runtime")):
+            known = spec[kind]
             state = report[prefix + "_state"]
             if state in (target, "missing"):
                 continue
             path = Path(report[prefix + "_path"]) if kind != "flue" else Path(report["runtime_path"]) / "flue.dll"
-            todo.append({"kind": kind, "path": str(path), "state": state,
-                         "before_sha256": report[prefix + "_sha256"], "after_sha256": known[target],
+            todo.append({"kind": kind, "path": str(path), "state": state, "algorithm": algorithm,
+                         "before": report[prefix + "_" + algorithm], "after": known[target],
                          "status": "pending"})
         if not todo:
             return True, "已处于目标状态，无需修改" + ("；缓存尚未解压，等待微信自解压" if report["runtime_state"] == "missing" else "")
@@ -423,14 +562,13 @@ def change_combo(package, restore=False, runtime=None, backup_root=None, log=pri
                 output.flush()
                 os.fsync(output.fileno())
             item["backup"] = str(backup)
-            if _hashes(backup, ("sha256",))["sha256"] != item["before_sha256"]:
+            if _digest(backup, algorithm) != item["before"]:
                 raise ValueError("备份回读校验失败：" + str(path))
             _save(journal, receipt)
             stage = _stage_copy(backup, path)
             stages.append(stage)
-            _transform(stage, item["kind"], item["state"], target)
-            hashes = _hashes(stage)
-            if hashes["sha256"] != item["after_sha256"]:
+            _transform(stage, item["kind"], item["state"], target, spec)
+            if _digest(stage, algorithm) != item["after"]:
                 raise ValueError("候选完整文件哈希不匹配：" + str(path))
             item.update(stage=str(stage))
         receipt["status"] = "prepared"
@@ -446,14 +584,14 @@ def change_combo(package, restore=False, runtime=None, backup_root=None, log=pri
         # Backups must still be valid before the first target write.
         for item in todo:
             backup = _safe(item["backup"], "file")
-            if _hashes(backup, ("sha256",))["sha256"] != item["before_sha256"]:
+            if _digest(backup, algorithm) != item["before"]:
                 raise ValueError("写入前备份文件已变化：" + str(backup))
         for item in todo:
             path = _safe(item["path"], "file")
-            if _hashes(path, ("sha256",))["sha256"] != item["before_sha256"]:
+            if _digest(path, algorithm) != item["before"]:
                 raise ValueError("写入前目标文件已变化：" + str(path))
             stage = _safe(item["stage"], "file")
-            if _hashes(stage, ("sha256",))["sha256"] != item["after_sha256"]:
+            if _digest(stage, algorithm) != item["after"]:
                 raise ValueError("候选暂存文件发生变化：" + str(stage))
             _guard(check)
             item["status"] = "writing"
@@ -461,7 +599,7 @@ def change_combo(package, restore=False, runtime=None, backup_root=None, log=pri
             _save(journal, receipt)
             os.replace(item["stage"], path)
             item["status"] = "written"
-            if _hashes(path, ("sha256",))["sha256"] != item["after_sha256"]:
+            if _digest(path, algorithm) != item["after"]:
                 raise ValueError("写入后回读校验失败：" + str(path))
             _save(journal, receipt)
         try:
@@ -474,7 +612,7 @@ def change_combo(package, restore=False, runtime=None, backup_root=None, log=pri
         receipt["status"] = "committed"
         _save(journal, receipt)
         message = ("已还原原始组件与主程序本机基线，保留基线原有其他修改" if restore
-                   else "已应用版本锁定组合补丁")
+                   else "已应用版本锁定组合补丁（%s）" % spec["name"])
         if report["runtime_state"] == "missing":
             message += "；缓存尚未解压，等待微信自解压"
         emit(message + "；事务备份：" + str(directory))
@@ -486,19 +624,20 @@ def change_combo(package, restore=False, runtime=None, backup_root=None, log=pri
                 if item["status"] not in ("writing", "written"):
                     continue
                 stage = None
+                algorithm = item.get("algorithm", "sha256")
                 try:
                     path, backup = _safe(item["path"], "file"), _safe(item["backup"], "file")
-                    if _hashes(backup, ("sha256",))["sha256"] != item["before_sha256"]:
+                    if _digest(backup, algorithm) != item["before"]:
                         raise ValueError("备份文件哈希已变化")
-                    current = _hashes(path, ("sha256",))["sha256"]
-                    if current != item["before_sha256"]:
-                        if current != item["after_sha256"]:
+                    current = _digest(path, algorithm)
+                    if current != item["before"]:
+                        if current != item["after"]:
                             raise ValueError("目标出现第三种内容，拒绝覆盖")
                         stage = _stage_copy(backup, path)
-                        if _hashes(stage, ("sha256",))["sha256"] != item["before_sha256"]:
+                        if _digest(stage, algorithm) != item["before"]:
                             raise ValueError("恢复暂存回读失败")
                         os.replace(stage, path)
-                    if _hashes(path, ("sha256",))["sha256"] != item["before_sha256"]:
+                    if _digest(path, algorithm) != item["before"]:
                         raise ValueError("恢复回读校验失败")
                     item["status"] = "restored"
                 except Exception as rollback_error:

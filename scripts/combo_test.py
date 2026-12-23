@@ -25,6 +25,8 @@ RESOURCE_NAMES = (
     "wmpf_resources.pak", "locales/zh-CN.pak",
 )
 RESOURCES = {name: ("资源：" + name).encode("utf-8") for name in RESOURCE_NAMES}
+ALL_SPECS = list(combo.SPECS)
+VERIFIED_SPEC = next(spec for spec in ALL_SPECS if spec["wechat"] == "4.2.1.57")
 
 
 def digest(data, algorithm="sha256"):
@@ -61,12 +63,17 @@ class SyntheticComboTests(unittest.TestCase):
             resource = self.runtime / name
             resource.parent.mkdir(parents=True, exist_ok=True)
             resource.write_bytes(data)
+        self.spec = {
+            "name": "synthetic / test",
+            "wechat": "0.0.0",
+            "radium": "0",
+            "algorithm": "sha256",
+            **{kind: {state: digest(data, "sha256") for state, data in self.content[kind].items()}
+               for kind in ("package", "dll", "flue")},
+        }
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
-        for constant, kind in (("PACKAGE", "package"), ("DLL", "dll"), ("FLUE", "flue")):
-            self.stack.enter_context(mock.patch.object(combo, constant, {
-                state: digest(data, "sha256") for state, data in self.content[kind].items()
-            }))
+        self.stack.enter_context(mock.patch.object(combo, "SPECS", [self.spec]))
         self.transform = self.stack.enter_context(mock.patch.object(combo, "_transform", side_effect=self.fake_transform))
         self.seed()
 
@@ -75,7 +82,7 @@ class SyntheticComboTests(unittest.TestCase):
         self.dll.write_bytes(self.content["dll"][dll_state or ("combo" if state == "combo" else "original")])
         self.flue.write_bytes(self.content["flue"][state])
 
-    def fake_transform(self, path, kind, state, target):
+    def fake_transform(self, path, kind, state, target, spec):
         self.assertEqual(Path(path).read_bytes(), self.content[kind][state])
         Path(path).write_bytes(self.content[kind][target])
 
@@ -102,8 +109,11 @@ class SyntheticComboTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), self.content[kind][state], kind)
 
     def test_payload_matches_verified_experiment(self):
-        self.assertEqual(len(combo._payload()), 221)
-        self.assertEqual(digest(combo._payload()), PAYLOAD_SHA256)
+        payload = combo._payload(VERIFIED_SPEC)
+        self.assertEqual(len(payload), 221)
+        self.assertEqual(digest(payload), PAYLOAD_SHA256)
+        for spec in ALL_SPECS:
+            self.assertLessEqual(len(combo._payload(spec)), 0x100)
 
     def test_unknown_content_is_strictly_rejected(self):
         for path, field in ((self.package, "package_state"), (self.dll, "dll_state"),
@@ -149,7 +159,7 @@ class SyntheticComboTests(unittest.TestCase):
         self.assertEqual(receipt["status"], "committed")
         self.assertEqual({item["kind"] for item in receipt["files"]}, {"package", "dll", "flue"})
         for item in receipt["files"]:
-            self.assertEqual(digest(Path(item["backup"]).read_bytes()), item["before_sha256"])
+            self.assertEqual(digest(Path(item["backup"]).read_bytes(), item["algorithm"]), item["before"])
         ok, message = self.change(restore=True)
         self.assertTrue(ok, message)
         self.assertEqual(self.snapshot(), before)
@@ -578,17 +588,18 @@ class RealFixtureTests(unittest.TestCase):
         cls.combo_source = REAL_FIXTURES / "wx-component-verification-trial" / "RadiumWMPF.bin"
         cls.basic_source = REAL_FIXTURES / "wx-component-verification-trial" / "RadiumWMPF.rollback.bin"
         cls.dll_source = REAL_FIXTURES / "wx-weixin-gate-trial" / "Weixin.rollback.dll"
-        for path, expected in ((cls.combo_source, combo.PACKAGE["combo"]),
-                               (cls.basic_source, combo.PACKAGE["basic"]),
-                               (cls.dll_source, combo.DLL["original"])):
+        cls.spec = combo.spec_for_version("4.2.1.57")
+        for path, expected in ((cls.combo_source, cls.spec["package"]["combo"]),
+                               (cls.basic_source, cls.spec["package"]["basic"]),
+                               (cls.dll_source, cls.spec["dll"]["original"])):
             if not path.is_file():
                 raise AssertionError("缺少真实 fixture：" + str(path))
             if combo._hashes(path)["sha256"] != expected:
                 raise AssertionError("真实 fixture 摘要不匹配：" + str(path))
         cls.original_source = cls.root / "original.bin"
         shutil.copyfile(cls.combo_source, cls.original_source)
-        combo._transform(cls.original_source, "package", "combo", "original")
-        if combo._hashes(cls.original_source)["sha256"] != combo.PACKAGE["original"]:
+        combo._transform(cls.original_source, "package", "combo", "original", cls.spec)
+        if combo._hashes(cls.original_source)["sha256"] != cls.spec["package"]["original"]:
             raise AssertionError("真实原始组件包构造未通过固定 SHA-256")
         cls.original_package_hash = combo._hashes(cls.original_source)
         cls.original_dll_hash = combo._hashes(cls.dll_source)
@@ -598,7 +609,7 @@ class RealFixtureTests(unittest.TestCase):
                 for block in iter(lambda: stream.read(8 * 1024 * 1024), b""):
                     sha256.update(block)
                 cls.original_flue_hash = {"sha256": sha256.hexdigest()}
-        if cls.original_flue_hash["sha256"] != combo.FLUE["original"]:
+        if cls.original_flue_hash["sha256"] != cls.spec["flue"]["original"]:
             raise AssertionError("真实原始缓存摘要不匹配")
 
     def run_round_trip(self, state):
@@ -612,7 +623,7 @@ class RealFixtureTests(unittest.TestCase):
             shutil.copyfile(source, package)
             shutil.copyfile(self.dll_source, dll)
             if state == "combo":
-                combo._transform(dll, "dll", "original", "combo")
+                combo._transform(dll, "dll", "original", "combo", self.spec)
             with zipfile.ZipFile(package) as archive:
                 for name in ("flue.dll", *RESOURCE_NAMES):
                     destination = runtime / name
@@ -627,8 +638,9 @@ class RealFixtureTests(unittest.TestCase):
                           process_check=lambda: False, log=lambda text: None)
             ok, message = combo.change_combo(package, **kwargs)
             self.assertTrue(ok, message)
-            for path, expected in ((package, combo.PACKAGE["combo"]), (dll, combo.DLL["combo"]),
-                                   (runtime / "flue.dll", combo.FLUE["combo"])):
+            for path, expected in ((package, self.spec["package"]["combo"]),
+                                   (dll, self.spec["dll"]["combo"]),
+                                   (runtime / "flue.dll", self.spec["flue"]["combo"])):
                 self.assertEqual(combo._hashes(path)["sha256"], expected, str(path))
             with zipfile.ZipFile(package) as archive:
                 self.assertIsNone(archive.testzip())

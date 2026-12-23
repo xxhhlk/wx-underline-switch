@@ -12,9 +12,9 @@
     把该字面量 true 改成同长度的 null（falsy），Windows 侧整条特性链即断开。
 
 实现要点：
-    1.3.x 的写入针对 4.2.1.57 基线，使用 offline_combo 的严格 SHA-256 文件摘要白名单，组合处理划线开关、
-    组件初始化和主程序定向摘要比较。未知版本拒绝写入，已有解压副本同步。
-    修改前完整备份，失败回滚；不使用常驻内存注入。
+    1.4.x 通过 offline_combo 的多版本规格表识别并处理已列出的微信版本基线（见其 SPECS），
+    每个规格带各自的文件摘要白名单，组合处理划线开关、组件初始化和主程序定向摘要比较。
+    未知版本拒绝写入，已有解压副本同步；修改前完整备份，失败回滚；不使用常驻内存注入。
     特征串扫描与 ZIP CRC 辅助函数仍供离线侦察脚本使用。
 
 用法：
@@ -40,7 +40,7 @@ import threading
 import zlib
 
 APP_NAME = "WxUnderlineSwitch"
-APP_VERSION = "1.3.2"
+APP_VERSION = "1.4.0"
 BIN_NAME = "RadiumWMPF.bin"
 NEEDLE = "support_mp_underline"
 LITERAL_LEN = 4
@@ -609,12 +609,17 @@ def run_gui():
         if not path:
             messagebox.showwarning("未选择文件", "请先指定 RadiumWMPF.bin")
             return
+        try:
+            from offline_combo import supported_versions
+            versions = supported_versions()
+        except Exception:                                 # noqa: BLE001
+            versions = "已识别文件基线"
         if not messagebox.askyesno(
                 "确认", "将关闭划线并应用本机验证过的离线组合。\n\n"
-                        "仅支持已识别的 4.2.1.57 / RadiumWMPF 26540 文件基线。\n"
+                        "仅支持已识别的文件基线：%s。\n"
                         "微信及内置浏览器必须完全退出。修改前完整备份，失败自动回滚。\n"
                         "已有解压副本会同步；不运行常驻注入。\n\n"
-                        "组件包：%s\n同目录 Weixin.dll 将一并处理。\n\n继续吗？" % os.path.abspath(path)):
+                        "组件包：%s\n同目录 Weixin.dll 将一并处理。\n\n继续吗？" % (versions, os.path.abspath(path))):
             return
         set_busy(True, "写入中…")
 
