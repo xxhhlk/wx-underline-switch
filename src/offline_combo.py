@@ -103,8 +103,12 @@ SPECS = [
             "combo": "c769afeec1325cf0fc497d1e0d6892c8f023f1b7",
         },
         "dll": {
-            "original": "2f43ada7d9119288c29ac0f262a034addc5ea520",
-            "combo": "22b3c7e74fa99203885af5eec2a51980b8917a15",
+            # 官方安装包基线（f1c016ed）与 v1.2.0 记录的本机修改基线（2f43ada7）
+            # 补丁点完全一致，各自派生自己的 combo 哈希，互不影响。
+            "original": ("2f43ada7d9119288c29ac0f262a034addc5ea520",
+                         "f1c016eda0a47009260afde7a3bed729221e020b"),
+            "combo": ("22b3c7e74fa99203885af5eec2a51980b8917a15",
+                      "ddbbb35106b7c915c5639601885b9601d2a1f97a"),
         },
         "flue": {
             "original": "ea866b69ae43732d30fd49628a8ca76fc6c80d96",
@@ -189,6 +193,11 @@ def _digest(path, algorithm):
     return _hashes(path, (algorithm,))[algorithm]
 
 
+def _values(known):
+    """状态允许的摘要集合；单基线是字符串，多基线是元组/列表。"""
+    return known if isinstance(known, (tuple, list)) else (known,)
+
+
 def _safe(path, kind=None):
     path = Path(os.path.abspath(os.fspath(path)))
     for part in [*reversed(path.parents), path]:
@@ -236,14 +245,14 @@ def _match_package(package):
         if spec["algorithm"] != "sha256":
             continue
         for state, value in spec["package"].items():
-            if value and value == lookup["sha256"]:
+            if lookup["sha256"] in _values(value):
                 return spec, state, lookup["sha256"]
     sha1 = _hashes(package, ("sha1",))["sha1"]
     for spec in SPECS:
         if spec["algorithm"] != "sha1":
             continue
         for state, value in spec["package"].items():
-            if value and value == sha1:
+            if sha1 in _values(value):
                 return spec, state, sha1
     return None, "unknown", lookup["sha256"]
 
@@ -282,7 +291,7 @@ def inspect_combo(package, runtime=None):
                 value = pending[name].result()[algorithm]
                 report[name + "_" + algorithm] = value
                 report[name + "_state"] = next((state for state, digest in known.items()
-                                                if digest and digest == value), "unknown")
+                                                if value in _values(digest)), "unknown")
         if runtime_exists and report["package_state"] != "unknown":
             with zipfile.ZipFile(package) as archive:
                 for name in WATCH:
@@ -539,13 +548,12 @@ def change_combo(package, restore=False, runtime=None, backup_root=None, log=pri
         target = "original" if restore else "combo"
         todo = []
         for kind, prefix in (("dll", "dll"), ("package", "package"), ("flue", "runtime")):
-            known = spec[kind]
             state = report[prefix + "_state"]
             if state in (target, "missing"):
                 continue
             path = Path(report[prefix + "_path"]) if kind != "flue" else Path(report["runtime_path"]) / "flue.dll"
             todo.append({"kind": kind, "path": str(path), "state": state, "algorithm": algorithm,
-                         "before": report[prefix + "_" + algorithm], "after": known[target],
+                         "before": report[prefix + "_" + algorithm], "after": None,
                          "status": "pending"})
         if not todo:
             return True, "已处于目标状态，无需修改" + ("；缓存尚未解压，等待微信自解压" if report["runtime_state"] == "missing" else "")
@@ -568,9 +576,10 @@ def change_combo(package, restore=False, runtime=None, backup_root=None, log=pri
             stage = _stage_copy(backup, path)
             stages.append(stage)
             _transform(stage, item["kind"], item["state"], target, spec)
-            if _digest(stage, algorithm) != item["after"]:
+            candidate = _digest(stage, algorithm)
+            if candidate not in _values(spec[item["kind"]][target]):
                 raise ValueError("候选完整文件哈希不匹配：" + str(path))
-            item.update(stage=str(stage))
+            item.update(stage=str(stage), after=candidate)
         receipt["status"] = "prepared"
         _save(journal, receipt)
         _guard(check)
@@ -611,7 +620,7 @@ def change_combo(package, restore=False, runtime=None, backup_root=None, log=pri
             raise ValueError("提交前缓存状态发生变化")
         receipt["status"] = "committed"
         _save(journal, receipt)
-        message = ("已还原原始组件与主程序本机基线，保留基线原有其他修改" if restore
+        message = ("已还原原始组件与主程序基线，保留基线原有其他修改" if restore
                    else "已应用版本锁定组合补丁（%s）" % spec["name"])
         if report["runtime_state"] == "missing":
             message += "；缓存尚未解压，等待微信自解压"

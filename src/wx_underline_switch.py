@@ -40,7 +40,7 @@ import threading
 import zlib
 
 APP_NAME = "WxUnderlineSwitch"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 BIN_NAME = "RadiumWMPF.bin"
 NEEDLE = "support_mp_underline"
 LITERAL_LEN = 4

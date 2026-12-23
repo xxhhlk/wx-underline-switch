@@ -193,6 +193,30 @@ class SyntheticComboTests(unittest.TestCase):
         receipt = json.loads(self.journals()[0].read_text(encoding="utf-8"))
         self.assertEqual({item["kind"] for item in receipt["files"]}, {"package", "flue"})
 
+    def test_multiple_accepted_baselines_record_actual_digest(self):
+        other_original = digest(b"second original baseline")
+        self.spec["dll"] = {
+            "original": (other_original, digest(self.content["dll"]["original"])),
+            "combo": (digest(b"unrelated combo baseline"), digest(self.content["dll"]["combo"])),
+        }
+        before = self.snapshot()
+        ok, message = self.change()
+        self.assertTrue(ok, message)
+        self.assert_state("combo")
+        receipt = json.loads(self.journals()[0].read_text(encoding="utf-8"))
+        dll_item = next(item for item in receipt["files"] if item["kind"] == "dll")
+        self.assertEqual(dll_item["before"], digest(self.content["dll"]["original"]))
+        self.assertEqual(dll_item["after"], digest(self.content["dll"]["combo"]))
+        ok, message = self.change(restore=True)
+        self.assertTrue(ok, message)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_derived_output_outside_declared_baselines_is_rejected(self):
+        self.spec["dll"]["combo"] = (digest(b"declared but unreachable"),)
+        before = self.snapshot()
+        self.assert_rejected_unchanged(before, self.change())
+        self.transform.assert_called()
+
     def test_apply_is_idempotent(self):
         self.assertTrue(self.change()[0])
         before, receipts, transforms = self.snapshot(), self.journals(), self.transform.call_count
