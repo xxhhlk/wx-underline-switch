@@ -208,4 +208,4 @@ scripts/recon/              早期只读侦察工具
 
 ## License
 
-MIT
+MITNC-1.0 — see [LICENSE](LICENSE).
