@@ -1,5 +1,9 @@
 # 微信划线开关
 
+<!-- no-claude-badge:start -->
+[![Anthropic Claude: Opted Out](https://img.shields.io/badge/Anthropic_Claude-Opted_Out-dc2626.svg)](./CLAUDE.md)
+<!-- no-claude-badge:end -->
+
 关闭 / 还原 Windows 微信公众号文章里的「划线评论」绿色虚线及点击面板。带图形界面，单文件 exe，无需安装 Python。
 
 **[下载最新版](https://github.com/xxhhlk/wx-underline-switch/releases/latest)** · `WxUnderlineSwitch.exe`
